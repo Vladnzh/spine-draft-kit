@@ -891,7 +891,7 @@
       await sleep(120);
       if (!App.spinning()) throw new Error('Спін не запустився' + ($('spin-go').title ? ': ' + $('spin-go').title : ''));
       wait = Date.now();
-      while (App.spinning() && Date.now() - wait < 30000) await sleep(100);
+      while (App.spinning() && Date.now() - wait < 60000) await sleep(100);
       await sleep(a.win ? 1200 : 250);
       var inLay = S().view === 'layouts';
       if (inLay) await frame();

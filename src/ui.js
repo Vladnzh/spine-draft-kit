@@ -2831,7 +2831,49 @@
     if (state.plan) { drawGrid(); drawLayout(); }
     renderSpinBtn();
   }
-  function startSpin() {
+  var spinPages = { raw: new WeakMap(), pma: new WeakMap() };
+  function spinPage(blob, pma) {
+    var cache = pma ? spinPages.pma : spinPages.raw;
+    if (!cache.has(blob)) cache.set(blob, (async function () {
+      var bm = await createImageBitmap(blob);
+      if (!pma) return bm;
+      var c = el('canvas', { width: bm.width, height: bm.height });
+      var x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(bm, 0, 0);
+      bm.close();
+      var d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+      for (var i = 0; i < p.length; i += 4) {
+        var a = p[i + 3];
+        if (a && a < 255) { p[i] = Math.min(255, p[i] * 255 / a); p[i + 1] = Math.min(255, p[i + 1] * 255 / a); p[i + 2] = Math.min(255, p[i + 2] * 255 / a); }
+      }
+      x.putImageData(d, 0, 0);
+      return c;
+    })());
+    return cache.get(blob);
+  }
+  async function spinFinalPages(fv) {
+    var pma = /^\s*pma\s*:\s*true\s*$/im.test(fv.atlasText), out = {};
+    try {
+      for (var i = 0; i < fv.pages.length; i++) out[fv.pages[i].name] = await spinPage(state.blobs[fv.pages[i].key], pma);
+    } catch (e) { return null; }
+    return out;
+  }
+  async function spinSources() {
+    var list = state.plan.spines.filter(function (sp) { return /^animation_symbol_|^animation_reel_\d+_rows$/.test(sp.name); }), out = [];
+    for (var i = 0; i < list.length; i++) {
+      var sp = list[i], fv = finShown(sp), sym = /^animation_symbol_/.test(sp.name);
+      var pages = fv && sym ? await spinFinalPages(fv) : null;
+      if (fv && (pages || !sym)) out.push({ name: sp.name, jsonText: fv.jsonText, atlasText: fv.atlasText, images: pages });
+      else {
+        var own = null;
+        if (sym) { own = {}; own[sp.pageName] = pageCanvas(sp.page); }
+        out.push({ name: sp.name, jsonText: sp.jsonText, atlasText: sp.atlasText, images: own });
+      }
+    }
+    return out;
+  }
+  async function startSpin() {
+    if (spin.busy) return;
     if (spin.ctl && spin.ctl.running) {
       var now = spin.ctl.state;
       if (now === 'spin') spin.ctl.quickStop();
@@ -2839,12 +2881,18 @@
       spin.ctl.skip();
     }
     if (spinBlocker()) return;
+    var plan = state.plan, sources;
+    spin.busy = true;
+    try { sources = await spinSources(); }
+    catch (e) { toast('Спін не запустився: ' + e.message); return; }
+    finally { spin.busy = false; }
+    if (state.plan !== plan || spinBlocker()) { renderSpinBtn(); return; }
     var g = state.plan.geometry;
     try {
       spin.ctl = window.SpineKitSpin.run({
         spine: window.spine,
         geometry: g,
-        spines: state.plan.spines,
+        spines: sources,
         symbols: symComp().symbols.map(function (s) { return s.name; }),
         start: startGrid(),
         art: function (n) { return art('sym:' + n); },
@@ -6693,7 +6741,7 @@
     renderGame: renderGame, renderComponents: renderComponents, renderPreview: renderPreview, renderWizard: renderWizard,
     openProject: openProject, createProject: createProject, startSpin: startSpin, buildZip: buildZip, toast: toast, panel: panel,
     applyRemote: applyRemote, histParts: histParts, setProjects: setProjects, clearProject: clearProject, hist: hist, dirty: function () { return hist.dirty; },
-    spinning: function () { return !!(spin.ctl && spin.ctl.running); },
+    spinning: function () { return !!(spin.busy || spin.ctl && spin.ctl.running); },
     showView: showView,
     imageOf: function (k) { return imgs(k).images[k]; },
     fin: { read: finRead, check: finCheckAll, apply: finApply, remove: finRemove, move: finMove, list: finList, issues: finIssues, iso: finIso, open: openFin, shown: finShown, live: finLive },
